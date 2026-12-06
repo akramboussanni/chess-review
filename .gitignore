@@ -2,3 +2,4 @@ node_modules/
 dist/
 test/*.png
 test/*.pgn
+free-review.zip
