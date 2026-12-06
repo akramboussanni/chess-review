@@ -1,0 +1,19 @@
+{
+  "name": "chess-review",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "devDependencies": {
+    "chess.js": "^1.4.0",
+    "esbuild": "^0.28.2",
+    "playwright": "^1.65.2",
+    "stockfish": "^19.0.1"
+  }
+}

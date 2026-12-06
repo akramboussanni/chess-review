@@ -1,0 +1,12 @@
+import { build } from 'esbuild';
+import { cpSync, mkdirSync, rmSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+if (!existsSync('data/book.json')) execFileSync('node', ['scripts/build-book.mjs'], { stdio: 'inherit' });
+rmSync('dist', { recursive: true, force: true });
+mkdirSync('dist/engine', { recursive: true });
+await build({ entryPoints: ['src/content.js'], bundle: true, format: 'iife', outfile: 'dist/content.js', target: 'chrome116', minify: false, loader: { '.json': 'json' } });
+for (const f of ['bridge.js', 'background.js', 'offscreen.html', 'offscreen.js', 'panel.css']) cpSync(`src/${f}`, `dist/${f}`);
+cpSync('manifest.json', 'dist/manifest.json');
+cpSync('icon128.png', 'dist/icon128.png');
+for (const f of ['stockfish-19-lite-single.js', 'stockfish-19-lite-single.wasm']) cpSync(`node_modules/stockfish/bin/${f}`, `dist/engine/${f}`);
+console.log('built dist/');
