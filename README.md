@@ -12,12 +12,17 @@ Only finished games can be reviewed: the button does nothing during a game in pr
 
 ## Install
 
+Download `free-review.zip` from the [latest release](https://github.com/akramboussanni/chess-review/releases/latest) and unzip it.
+In Chrome open `chrome://extensions`, turn on Developer mode, click **Load unpacked** and pick the unzipped folder.
+
+Or build it yourself:
+
 ```
 npm install
 node build.mjs
 ```
 
-Then in Chrome: `chrome://extensions` → Developer mode → **Load unpacked** → pick `dist/`.
+and load `dist/` the same way.
 
 ## How it works
 
