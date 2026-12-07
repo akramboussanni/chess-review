@@ -27,15 +27,25 @@
     },
     {
       "matches": [
+        "https://www.chess.com/analysis/game/*"
+      ],
+      "js": [
+        "native-review.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
         "https://www.chess.com/*"
       ],
       "js": [
         "content.js"
       ],
       "css": [
-        "panel.css"
+        "native.css"
       ],
-      "run_at": "document_idle"
+      "run_at": "document_start"
     }
   ],
   "icons": {

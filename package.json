@@ -4,7 +4,10 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "node build.mjs",
+    "test": "node test/native-mapper.mjs",
+    "test:engine": "node test/engine.cjs",
+    "test:e2e": "node test/e2e.cjs"
   },
   "keywords": [],
   "author": "",

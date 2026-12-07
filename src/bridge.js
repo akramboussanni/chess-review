@@ -27,11 +27,11 @@
     const result = headers.Result;
     if (result && result !== '*') over = true;
     const startFen = moves[0]?.beforeFen || g.getFEN?.();
-    const m = location.pathname.match(/\/game\/(live|daily|computer)\/(\d+)/);
+    const m = location.pathname.match(/\/(?:analysis\/)?game\/(live|daily|computer)\/(\d+)/);
     const id = m ? `${m[1]}-${m[2]}` : 'pos-' + hash(startFen + moves.map((x) => x.san).join(' '));
     let flipped = false;
     try { flipped = g.getPlayingAs?.() === 2 || board().classList.contains('flipped'); } catch {}
-    return { id, moves, over, headers, startFen, flipped };
+    return { id, type: m?.[1], gameId: m?.[2], moves, over, headers, startFen, flipped };
   }
 
   function hash(s) {
@@ -101,8 +101,8 @@
     if (e.source !== window || e.data?.[TAG] !== 'content') return;
     const { cmd } = e.data;
     try {
-      if (cmd === 'getGame') send({ evt: 'game', game: readGame() });
-      else if (cmd === 'icons') send({ evt: 'icons', icons: harvestIcons(e.data.types) });
+      if (cmd === 'getGame') send({ evt: 'game', game: readGame(), requestId: e.data.requestId });
+      else if (cmd === 'icons') send({ evt: 'icons', icons: harvestIcons(e.data.types), requestId: e.data.requestId });
       else if (cmd === 'mark') mark(e.data);
       else if (cmd === 'clear') game()?.markings.removeAll();
       else if (cmd === 'goto') gotoPly(e.data.ply);

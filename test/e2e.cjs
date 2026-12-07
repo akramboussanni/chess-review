@@ -1,35 +1,103 @@
-// Loads dist/ into Chrome for Testing, opens a finished chess.com game, clicks Game Review, screenshots.
 const { chromium } = require('playwright');
-const path = require('path');
+const { mkdtempSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+
 (async () => {
-  const ext = path.resolve(__dirname, '../dist');
-  const ctx = await chromium.launchPersistentContext('/private/tmp/claude-501/s/702169016068/scratchpad/fr-profile', {
-    headless: false, viewport: { width: 1400, height: 900 },
-    args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
+  const extension = path.resolve(__dirname, '../dist');
+  const profile = mkdtempSync(path.join(tmpdir(), 'free-review-e2e-'));
+  const context = await chromium.launchPersistentContext(profile, {
+    headless: false,
+    viewport: { width: 1400, height: 900 },
+    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
   });
-  const page = ctx.pages()[0] || await ctx.newPage();
-  const logs = [];
-  page.on('console', m => { if (/error|freeReview|fr-/i.test(m.text()) && m.type() === 'error') logs.push(m.text().slice(0, 200)); });
-  await page.goto(process.argv[2], { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('wc-chess-board', { timeout: 30000 });
-  await page.waitForTimeout(4000);
-  console.log('panel before any click:', await page.locator('.fr-panel').count());
-  for (const t of ['Reject All', 'Reject all', 'Decline']) { const b = page.getByRole('button', { name: t }); if (await b.count()) { await b.first().click().catch(()=>{}); } }
-  await page.screenshot({ path: 'test/shot-before.png' }); console.log('candidates', await page.evaluate(() => [...document.querySelectorAll('button,a')].filter(e => /review/i.test(e.textContent)).map(e => e.tagName + ':' + e.textContent.trim().slice(0,40))));
-  const btn = page.locator('button:has-text("Game Review"), a:has-text("Game Review")').last();
-  await btn.click();
-  const t0 = Date.now();
-  await page.waitForFunction(() => !document.querySelector('.fr-progress'), null, { timeout: 180000 }).catch(() => {});
-  console.log('review took', ((Date.now() - t0) / 1000).toFixed(1), 's');
-  await page.locator('.fr-panel [data-act="view"]').count() && 0; await page.screenshot({ path: 'test/shot-overview.png' }); console.log('summary:', (await page.locator('.fr-table').innerText()).replace(/\s+/g,' '));
-  // step to a specific ply
-  const ply = +(process.argv[3] || 20);
-  for (let k = 0; k < ply; k++) { await page.locator('.fr-panel [data-act="next"]').click(); await page.waitForTimeout(40); }
-  await page.waitForTimeout(800);
-  await page.screenshot({ path: 'test/shot-ply.png' });
-  console.log('panel text:', (await page.locator('.fr-panel').innerText()).replace(/\s+/g, ' ').slice(0, 500));
-  console.log('icons harvested:', await page.locator('.fr-panel .fr-icon svg').count(), 'fallbacks:', await page.locator('.fr-icon-fallback').count());
-  console.log('move list icons:', await page.locator('.fr-ml-icon').count());
-  console.log('errors:', logs.slice(0, 10));
-  await ctx.close();
-})().catch(e => { console.error(e); process.exit(1); });
+
+  try {
+    let serviceWorker = context.serviceWorkers()[0];
+    if (!serviceWorker) serviceWorker = await context.waitForEvent('serviceworker');
+    const extensionId = serviceWorker.url().split('/')[2];
+    const setup = await context.newPage();
+    await setup.goto(`chrome-extension://${extensionId}/manifest.json`);
+    await setup.evaluate(() => chrome.storage.local.set({ depthKey: 'fast' }));
+    await setup.close();
+
+    const page = context.pages()[0] || await context.newPage();
+    const errors = [];
+    const reviewSockets = [];
+    const analysisRequests = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('websocket', (socket) => {
+      if (socket.url().includes('analysis.chess.com') && socket.url().includes('game-review')) {
+        reviewSockets.push(socket.url());
+      }
+    });
+    page.on('request', (request) => {
+      if (/\/callback\/analysis\/(?:game|user)/.test(request.url())) analysisRequests.push(request.url());
+    });
+
+    const gameUrl = process.argv[2] || 'https://www.chess.com/game/live/188867542648';
+    const ply = Number(process.argv[3] || 20);
+    await page.goto(gameUrl, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('wc-chess-board', { state: 'attached', timeout: 30000 });
+    await page.waitForTimeout(3000);
+    for (const name of ['Reject All', 'Reject all', 'Decline']) {
+      const button = page.getByRole('button', { name });
+      if (await button.count()) await button.first().click().catch(() => {});
+    }
+
+    await page.locator('a:has-text("Game Review"), button:has-text("Game Review")').last().click();
+    await page.waitForURL(/\/analysis\/game\/(live|daily|computer)\/\d+\/review/, { timeout: 30000 });
+    const startReview = page.getByRole('button', { name: 'Start Review', exact: true });
+    try {
+      await startReview.waitFor({ state: 'visible', timeout: Number(process.env.FR_E2E_TIMEOUT || 180000) });
+    } catch (error) {
+      await page.screenshot({ path: 'test/native-failure.png' });
+      console.log('failure URL:', page.url());
+      console.log('failure text:', (await page.locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 3000));
+      console.log('pending:', await page.evaluate(() => localStorage.getItem('__freeReviewPending')));
+      console.log('page errors:', errors);
+      console.log('analysis requests:', analysisRequests);
+      throw error;
+    }
+
+    assert.equal(await page.locator('.fr-panel').count(), 0, 'custom panel must not render');
+    const sidebar = page.locator('#board-layout-sidebar');
+    await page.waitForFunction(() => document.querySelector('#board-layout-sidebar')?.innerText.includes('Local Stockfish 19'));
+    const overview = await sidebar.innerText();
+    assert.match(overview, /Local Stockfish 19/);
+    assert.match(overview, /Accuracy/);
+    assert.match(overview, /Brilliant/);
+    assert.match(overview, /Blunder/);
+    assert.ok(await sidebar.locator('svg').count() > 0, 'native evaluation graph should render');
+    await page.screenshot({ path: 'test/native-overview.png' });
+
+    await startReview.click();
+    const next = page.getByRole('button', { name: 'Next Move', exact: true });
+    await next.waitFor({ state: 'visible' });
+    for (let index = 0; index < ply; index++) {
+      await next.click();
+      await page.waitForTimeout(40);
+    }
+    await page.waitForTimeout(600);
+    assert.match(await sidebar.innerText(), /Best|Brilliant|Great|Book|Excellent|Good|Inaccuracy|Mistake|Miss|Blunder/);
+    assert.ok(await page.locator('wc-chess-board .effect svg').count() > 0, 'native board classification icon should render');
+    await page.screenshot({ path: 'test/native-move.png' });
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Start Review', exact: true }).waitFor({ state: 'visible', timeout: 30000 });
+    await page.waitForFunction(() => document.querySelector('#board-layout-sidebar')?.innerText.includes('Local Stockfish 19'));
+    assert.match(await sidebar.innerText(), /Local Stockfish 19/);
+    assert.equal(reviewSockets.length, 0, 'local review must not open Chess.com analysis sockets');
+    assert.equal(analysisRequests.filter((url) => url.includes('/user/allowed')).length, 0, 'local review must not call Chess.com access/analysis callbacks');
+
+    console.log('native e2e: ok');
+    console.log('overview:', overview.replace(/\s+/g, ' ').slice(0, 700));
+    console.log('page errors:', errors.slice(0, 10));
+  } finally {
+    await context.close();
+  }
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
